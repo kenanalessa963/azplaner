@@ -1,0 +1,142 @@
+// AZ Security Plan - Prisma Schema
+// Workforce Time Tracking, Contract Management, and Profit Monitoring Platform
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// User model with role-based access
+model User {
+  id            String        @id @default(cuid())
+  username      String        @unique
+  passwordHash  String
+  fullName      String
+  role          String        @default("employee") // admin, employee
+  isActive      Boolean       @default(true)
+  lastLogin     DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  // Relations
+  plannedShifts     PlannedShift[]     @relation("EmployeeShifts")
+  timeEntries       TimeEntry[]        @relation("EmployeeTimeEntries")
+  auditLogs         AuditLog[]         @relation("UserAuditLogs")
+
+  @@index([username])
+  @@index([role])
+}
+
+// Contract model for client agreements
+model Contract {
+  id                    String        @id @default(cuid())
+  companyName           String
+  locationName          String
+  clientHourlyRate      Float         // Rate charged to client
+  totalContractedHours  Int           // Total hours agreed in contract
+  expectedTotalRevenue  Float         // totalContractedHours * clientHourlyRate
+  consumedHours         Float         @default(0) // Hours worked so far
+  remainingHours        Float         // Computed: totalContractedHours - consumedHours
+  startDate             DateTime
+  endDate               DateTime
+  status                String        @default("active") // active, completed, over_consumed
+  notes                 String?
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  // Relations
+  plannedShifts     PlannedShift[]     @relation("ContractShifts")
+  timeEntries       TimeEntry[]        @relation("ContractTimeEntries")
+
+  @@index([status])
+  @@index([companyName])
+}
+
+// Planned Shift model for scheduled work
+model PlannedShift {
+  id                  String      @id @default(cuid())
+  contractId          String
+  employeeId          String
+  plannedStart        DateTime
+  plannedEnd          DateTime
+  employeeHourlyRate  Float       // Rate paid to employee for this shift
+  breakMinutes        Int         @default(0)
+  plannedMinutes      Int         // Duration in minutes
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+
+  // Relations
+  contract    Contract    @relation("ContractShifts", fields: [contractId], references: [id], onDelete: Cascade)
+  employee    User        @relation("EmployeeShifts", fields: [employeeId], references: [id], onDelete: Cascade)
+  timeEntry   TimeEntry?  @relation("ShiftTimeEntry")
+
+  @@index([contractId])
+  @@index([employeeId])
+  @@index([plannedStart])
+}
+
+// Time Entry model for actual work records
+model TimeEntry {
+  id                      String      @id @default(cuid())
+  employeeId              String
+  contractId              String
+  actualStart             DateTime
+  actualEnd               DateTime
+  breakMinutes            Int         @default(0)
+  workedMinutes           Int         // Computed: actualEnd - actualStart - breakMinutes
+  workedHoursDecimal      Float       // workedMinutes / 60
+  linkedShiftId           String?     @unique
+  plannedMinutes          Int?        // From matched shift
+  differenceMinutes       Int?        // workedMinutes - plannedMinutes
+  employeeHourlyRate      Float       @default(15.0) // Rate used for this time entry (from shift or manually set)
+  employeePayment         Float       // workedHoursDecimal * employeeHourlyRate
+  clientRevenueGenerated  Float       // workedHoursDecimal * clientHourlyRate
+  status                  String      @default("unassigned") // matched, minor_diff, major_diff, unassigned
+  createdAt               DateTime    @default(now())
+  updatedAt               DateTime    @updatedAt
+
+  // Relations
+  employee   User           @relation("EmployeeTimeEntries", fields: [employeeId], references: [id], onDelete: Cascade)
+  contract   Contract       @relation("ContractTimeEntries", fields: [contractId], references: [id], onDelete: Cascade)
+  shift      PlannedShift?  @relation("ShiftTimeEntry", fields: [linkedShiftId], references: [id], onDelete: SetNull)
+
+  @@index([employeeId])
+  @@index([contractId])
+  @@index([status])
+  @@index([actualStart])
+}
+
+// Audit Log for tracking changes
+model AuditLog {
+  id          String    @id @default(cuid())
+  userId      String?
+  action      String    // create, update, delete, login, logout
+  entityType  String    // User, Contract, PlannedShift, TimeEntry
+  entityId    String?
+  oldValue    String?   // JSON string
+  newValue    String?   // JSON string
+  timestamp   DateTime  @default(now())
+
+  // Relations
+  user        User?     @relation("UserAuditLogs", fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([entityType])
+  @@index([timestamp])
+}
+
+// Session model for JWT refresh tokens
+model Session {
+  id            String    @id @default(cuid())
+  userId        String
+  refreshToken  String    @unique
+  expiresAt     DateTime
+  createdAt     DateTime  @default(now())
+
+  @@index([userId])
+  @@index([refreshToken])
+}
